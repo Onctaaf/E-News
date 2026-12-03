@@ -3,26 +3,30 @@
 import { FrontPage } from "@models/FrontPage";
 import * as fs from "fs";
 import * as path from "path";
+import { strings } from "@src/resources/strings";
+import { projectRoot } from "@src/projectRoot";
+import { toPlainParagraphs } from "@utils/ArticleText";
 
 export class HtmlService {
 	generateNewHtml(items: FrontPage): string {
-		const templatePath = path.join(__dirname, "../templates/NewTemplate.html");
-		const cssPath = path.join(__dirname, "../templates/NewStyle.css");
+		const templateDir = path.join(projectRoot(), "src", "templates");
+		const templatePath = path.join(templateDir, "NewTemplate.html");
+		const cssPath = path.join(templateDir, "NewStyle.css");
 
 		let html = fs.readFileSync(templatePath, "utf8");
 		const css = fs.readFileSync(cssPath, "utf8");
 
-        // Remove <a href= tags but keep the text inside them
-        function stripLinks(html: string): string {
-            return html.replace(/<a [^>]*>(.*?)<\/a>/gi, "$1");
-        }
+		// A function as replacement: text from a feed may contain "$&" or "$'", which
+		// String.replace would otherwise expand into parts of the template.
+		const fill = (placeholder: string, value: string): void => {
+			html = html.replace(placeholder, () => value);
+		};
 
 		function cropAndSplitStory(
 			content: string,
 			wordLimit: number,
 			columnDif: number
 		): Array<string> {
-			console.log("content: ", content);
 			const imageWeightEstimate = 0; // Approximate "height cost" of the image in words
 			const croppedContent = cropContentAtWordCount(content, wordLimit);
 
@@ -55,7 +59,6 @@ export class HtmlService {
 				wordCount += paragraphWords;
 			}
 
-			// rightContent += "<p>Lees meer op pagina 3</p>";
 			return [leftContent, rightContent];
 		}
 
@@ -81,32 +84,38 @@ export class HtmlService {
 			return croppedContent;
 		}
 
-		// Strip links from the content before processing
-		const strippedMainContent = stripLinks(items.mainStory.content);
-		const columns = cropAndSplitStory(strippedMainContent, 150, 0.53);
+		// Article HTML comes from a feed and ends up in a browser on the home network.
+		// Only the text of its paragraphs is kept.
+		const mainContent = toPlainParagraphs(items.mainStory.content ?? "")
+			.map((paragraph) => `<p>${paragraph}</p>`)
+			.join("");
+		const columns = cropAndSplitStory(mainContent, 150, 0.53);
+		const weather = items.additionalData.weather;
+		const weatherText = weather
+			? `${weather.maxTemp}°C - ${weather.weatherCode}`
+			: strings.weatherUnknown;
+		const halftoneBytes = fs.readFileSync(path.join(templateDir, "Texturelabs_Grunge_265M.jpg"));
+		const halftoneUrl = `data:image/jpeg;base64,${halftoneBytes.toString("base64")}`;
+		const sub1 = items.subStories[0];
+		const sub2 = items.subStories[1];
 
-		html = html.replace("{{css}}", `<style>${css}</style>`);
-
-		html = html.replace("{{volumeNumber}}", items.additionalData.volume.toString());
-		html = html.replace("{{weatherData}}", items.additionalData.weather?.maxTemp.toString() + "°C - " + items.additionalData.weather?.weatherCode);
-
-		html = html.replace("{{mainImage}}", items.mainStory.image);
-		html = html.replace("{{mainStoryTitle}}", items.mainStory.title);
-		html = html.replace("{{leftContent}}", columns[0]);
-		html = html.replace("{{rightContent}}", columns[1]);
-
-
-		html = html.replace("{{subStory1Title}}", items.subStories[0].title);
-		html = html.replace("{{subStory1Image}}", items.subStories[0].image);
-
-		html = html.replace("{{subStory2Title}}", items.subStories[1].title);
-		html = html.replace("{{subStory2Image}}", items.subStories[1].image);
-
-		html = html.replace("{{currentDate}}", new Date().toLocaleDateString("nl-NL"));
-
-		html = html.replace("{{qrMain}}", items.mainStory.qrCode);
-		html = html.replace("{{qrSub1}}", items.subStories[0].qrCode);
-		html = html.replace("{{qrSub2}}", items.subStories[1].qrCode);
+		fill("{{css}}", `<style>${css}</style>`);
+		fill("{{volumeNumber}}", items.additionalData.volume.toString());
+		fill("{{weatherData}}", escapeHtml(weatherText));
+		fill("{{mainImage}}", escapeHtml(items.mainStory.image ?? ""));
+		fill("{{mainStoryTitle}}", escapeHtml(items.mainStory.title ?? ""));
+		fill("{{leftContent}}", columns[0]);
+		fill("{{rightContent}}", columns[1]);
+		fill("{{subStory1Title}}", escapeHtml(sub1?.title ?? ""));
+		fill("{{subStory1Image}}", escapeHtml(sub1?.image ?? ""));
+		fill("{{subStory2Title}}", escapeHtml(sub2?.title ?? ""));
+		fill("{{subStory2Image}}", escapeHtml(sub2?.image ?? ""));
+		fill("{{currentDate}}", new Date().toLocaleDateString("nl-NL"));
+		// QR codes are generated locally from the article link, not taken from the feed.
+		fill("{{qrMain}}", items.mainStory.qrCode ?? "");
+		fill("{{qrSub1}}", sub1?.qrCode ?? "");
+		fill("{{qrSub2}}", sub2?.qrCode ?? "");
+		html = html.split("{{halftoneImage}}").join(halftoneUrl);
 		return html;
 	}
 
@@ -235,4 +244,13 @@ export class HtmlService {
 
 		return html;
 	}
+}
+
+function escapeHtml(value: string): string {
+	return value
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;")
+		.replace(/'/g, "&#39;");
 }

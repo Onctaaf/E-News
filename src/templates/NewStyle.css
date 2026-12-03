@@ -20,19 +20,17 @@
     flex-direction: column;
     padding: 20px;
     height: 3060px;
-    background-color: #ffffff;
+    background-color: transparent; /* let halftone show through */
     overflow: hidden;
     margin-bottom: 100px; /* Add space above the footer */
 }
-
-
 
 .container > *:not(:last-child) {
     position: relative;
     padding-bottom: 20px;
 }
 
-.container > *:not(:last-child)::after {
+.container > *:not(:last-child) > *:not(:nth-child(2))::after {
     content: '';
     position: absolute;
     bottom: 0;
@@ -94,7 +92,8 @@
 
 
 body {
-    background-color: #f0f0f0;
+    /* allow underlying halftone to show */
+    background-color: transparent;
     font-family: "Times New Roman", serif;
     width: 2160px;
     height: 3060px;
@@ -104,14 +103,13 @@ body {
 }
 
 html{
-    background-color: #0000ff;
+    background-image: url("{{halftoneImage}}");
 }
 
 main {
     container-type: inline-size;
     margin-inline: auto;
     max-width: 100%;
-
     column-width: 130ch;
     column-gap: 40px;
     column-count: 2;
@@ -149,9 +147,11 @@ img {
 }
 
 body {
+    background-color: rgba(255,255,255,.8);
     font-weight: 400;
     font-style: normal;
     font-size: 1em;
+    padding-bottom: 2rem;
 }
 
 .mainStoryLayout {
@@ -227,6 +227,7 @@ body {
     padding: 5px 20px;
     flex-shrink: 0;
     font-size: 0.8em;
+    font-weight: 500;
     line-height: 0.1;
     clear: both; /* Ensure footer stays below floated content */
     position: relative; /* Ensure proper stacking context */
@@ -256,4 +257,83 @@ body {
     height: 150px;
     /* Add spacing between QR codes */
     margin: 10px 10px 0;
+    mix-blend-mode: darken;
+}
+
+.halftone-parent {
+    position: relative;
+    width: 100%;
+    overflow: hidden;
+    padding-bottom: 20px;
+}
+
+.halftone {
+    position: absolute;
+    width: 100%;
+    z-index: 100;
+    opacity: .7;
+    /* mix-blend-mode: color-dodge; */
+    /* mix-blend-mode:color-burn; */
+    mix-blend-mode: overlay;
+    padding: 0%;
+    overflow: hidden;
+}
+
+.main-halftone {
+    height: calc(100% - 20px);
+}
+
+.sub-halftone {
+    object-fit: cover;
+    height: calc(100% - 20px);
+}
+
+#articleImage {
+    height: 100%;
+    width: 100%;
+    display: block;
+}
+
+.subArticleImage {
+    width: 100%;
+    display: block;
+}
+
+
+.sub-article-title {
+    padding-bottom: 20px;
+}
+
+.textClip {
+    background: url("{{halftoneImage}}");
+    /* background: url(https://res.cloudinary.com/drda5zneo/image/upload/v1568230782/FB_IMG_15682140636163779_knptru.jpg); */
+    background-size: cover;
+    color: #000;
+    -webkit-text-fill-color: rgba(0,0,0,.75);
+    -webkit-bvackground-clip: text;
+    background-clip: text;
+    mix-blend-mode: darken;
+}
+
+#title {
+    background: url(https://res.cloudinary.com/drda5zneo/image/upload/v1568230782/FB_IMG_15682140636163779_knptru.jpg);
+    background-size: cover;
+    color: #fff;
+    -webkit-text-fill-color: transparent;
+    -webkit-background-clip: text;
+    background-clip: text;
+    padding: 0;
+}
+
+h1 {
+    font-size: 200px;
+    font-family: "times-new-roman",serif;
+    text-align: center;
+    text-shadow: 0 0 1px rgba(0,0,0,.1);
+    margin: 0;
+    padding: 0;
+}
+
+.footer-right {
+    opacity: .8;
 }

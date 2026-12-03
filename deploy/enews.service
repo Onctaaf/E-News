@@ -1,0 +1,70 @@
+# eNews: daily front page generator plus the pull server the BLOOMIN8 frame calls.
+#
+# NOT YET RUN ON A REAL MACHINE. This unit was written on a Windows development
+# machine and has never been started under systemd. Expect to adjust it on first
+# use; docs/frame-setup.md ("Run as a service") lists the known risks and how to
+# check each directive.
+#
+# Assumes the project lives in /opt/enews and is owned by a system user "enews".
+# Install:
+#   sudo cp deploy/enews.service /etc/systemd/system/enews.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now enews
+#   journalctl -u enews -f
+
+[Unit]
+Description=eNews front page and BLOOMIN8 pull server
+Documentation=file:///opt/enews/docs/frame-setup.md
+Wants=network-online.target
+After=network-online.target nordvpnd.service
+# Keep retrying forever. At boot the LAN address in FRAME_SERVER_BIND may not exist
+# yet, and the frame needs this server at its wake time.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=enews
+Group=enews
+WorkingDirectory=/opt/enews
+
+# .env is read by the app itself (dotenv) from WorkingDirectory. Keep it at mode 600,
+# owned by enews: it holds BLOOMIN8_PULL_TOKEN.
+Environment=NODE_ENV=production
+# Chromium is downloaded here by "npm ci" (run with the same variable set). The
+# default, ~/.cache/puppeteer, is hidden by ProtectHome.
+Environment=PUPPETEER_CACHE_DIR=/opt/enews/.cache/puppeteer
+# Chromium wants writable config and cache directories. /tmp is private to this unit.
+Environment=XDG_CONFIG_HOME=/tmp/enews-chromium/config
+Environment=XDG_CACHE_HOME=/tmp/enews-chromium/cache
+
+# ts-node directly, not "npm start": systemd then signals the Node process itself and
+# the service shuts down cleanly. Needs "node" on the system PATH (/usr/bin or
+# /usr/local/bin); an nvm install in a home directory will not be found.
+ExecStart=/opt/enews/node_modules/.bin/ts-node src/scheduler.ts
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=15
+
+# --- Hardening ---
+NoNewPrivileges=true
+ProtectSystem=strict
+# Both directories must exist before the unit starts, otherwise it fails with
+# status=226/NAMESPACE.
+ReadWritePaths=/opt/enews/data /opt/enews/output
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+UMask=0077
+
+# Deliberately NOT set, because they break Node or Chromium:
+#   RestrictNamespaces / PrivateUsers  Chromium's sandbox needs user namespaces
+#   MemoryDenyWriteExecute             V8 generates code at runtime
+#   SystemCallFilter                   Chromium's own seccomp sandbox needs a wide set
+# Do not add PUPPETEER_NO_SANDBOX=1 to .env to make the unit start. If Chromium
+# reports "No usable sandbox", see docs/frame-setup.md.
+
+[Install]
+WantedBy=multi-user.target

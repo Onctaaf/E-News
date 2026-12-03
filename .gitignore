@@ -1,4 +1,7 @@
 /node_modules/
+/data/
+/output/
+/dist/
 /.idea/
 /coverage/
 /.idea/eNews.iml

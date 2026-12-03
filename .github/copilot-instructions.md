@@ -1,49 +1,99 @@
 ## Quick orientation
 
-This repository generates a newspaper-style front page by fetching RSS feeds, picking items, composing HTML from templates, and rendering the result to an image with Puppeteer.
+eNews builds one newspaper front page per day for a BLOOMIN8 28.5" colour e-ink frame (2160×3060, portrait). A Linux machine on the same network as the frame runs it.
 
-Key directories and files
-- `src/app.ts` — application entry point; wires services and exposes `GET /` which fetches feeds, builds a `FrontPage`, generates HTML and renders an image.
-- `src/services/` — main application logic: `RssService`, `ItemPicker`, `HtmlService`, `ImageService`, `StorageService`, `QrCodeGeneratorService`, `WeatherService`.
-- `src/models/` — plain DTO-like classes: `NewsItem`, `FrontPage`, `AdditionalData`, `WeatherData`.
-- `src/templates/` — HTML/CSS templates (`NewTemplate.html`, `NewStyle.css`) used by `HtmlService.generateNewHtml`.
-- `src/utils/Scheduler.ts` — cron helper (uses `node-cron`) for scheduled tasks.
+Delivery is **Schedule Pull**: the frame sleeps with Wi-Fi off, wakes itself at a set time, calls a small HTTP server on the Linux machine, downloads the image it is pointed to, and sleeps until the next time it is given. The Linux machine never has to wake the frame. Setup, operation and troubleshooting for humans are in `docs/frame-setup.md`.
 
-Big picture & data flow (why)
-- Request flow (single-page run): `app.ts` calls `RssService.fetchLatestItems` for several feeds. Each item is converted into a `NewsItem` and given a generated QR <img> string.
-- `ItemPicker` selects a `mainStory` and two `subStories`, persists seen titles via `StorageService` (writes to `src/services/seenTitles.json`).
-- `HtmlService.generateNewHtml` injects CSS and HTML template placeholders and splits main story content into left/right columns using a simple word-count algorithm. The output HTML is rendered by `ImageService` (Puppeteer) to `src/images/output.png`.
+**Verification status.** The code is covered by unit tests and was exercised over HTTP against a local imitation of the frame's documented API. It has not been run against a real frame, on the Linux machine, behind NordVPN, or under systemd. The frame-side endpoints come from the official BLOOMIN8 API reference (v1.1.0); the reply format of `/eink_pull` comes from the `fwmone/bloomin8_pull` Home Assistant integration, which targets another BLOOMIN8 model. Treat protocol details as assumptions until `docs/frame-setup.md` ("Verify on the real frame") has been worked through, and do not describe them as confirmed.
 
-Developer workflows (how to run / test)
-- Install: use your normal npm workflow (project uses CommonJS + TypeScript). Example:
-  - npm install
-- Run locally in dev mode (TypeScript at runtime):
-  - npm run dev
-    - This runs `nodemon --exec ts-node src/app.ts` per `package.json`.
-  - Server listens on port 3000 and the root route generates the page on-demand.
-- Tests and coverage:
-  - npm test  (runs `jest --detectOpenHandles --forceExit`)
-  - npm run coverage  (runs `jest --coverage`)
-  - Jest is configured via `jest.config.js` with `ts-jest` and moduleNameMapper for `@models/@services/@utils` aliases.
+## Commands
 
-Project-specific patterns & gotchas
-- Module aliases: `_moduleAliases` are declared in `package.json` (`@src`, `@models`, `@services`, `@utils`) and `module-alias/register` is required in `src/app.ts`. When editing imports, prefer the aliases used throughout the codebase.
-- Templates are filled by string replacement in `HtmlService`; HTML placeholders use `{{...}}`. Keep template variable names in sync with `HtmlService.generateNewHtml` (e.g. `{{mainStoryTitle}}`, `{{leftContent}}`).
-- Persistent state: `StorageService` writes to a relative file path resolved from `__dirname` — `new StorageService('seenTitles.json')` writes into `src/services/seenTitles.json`. Tests or CI may need to stub or mock `StorageService` to avoid file I/O.
-- Puppeteer usage: `ImageService.renderHtmlToImage` launches a headless browser. On CI, ensure Chromium is available or provide Puppeteer flags (example: `puppeteer.launch({ args: ['--no-sandbox','--disable-setuid-sandbox'] })`).
-- QR codes are generated synchronously as data URLs using the `qrcode` package inside `QrCodeGeneratorService` and returned as `<img>` tags — tests can assert on the presence of `class="qrCode"`.
-- HTML splitting logic: `HtmlService` performs paragraph-based splitting using regexes and word counts (functions: `cropAndSplitStory`, `cropContentAtWordCount`). If you modify templates or content markup, verify these functions still split correctly.
+- `npm start` — the service (`src/scheduler.ts`): generates the edition at `EDITION_CRON` (default 07:00 Europe/Amsterdam), serves it to the frame, and watches for missed pulls. Refuses to start without `BLOOMIN8_PULL_TOKEN` (32+ characters) and `FRAME_SERVER_BIND`.
+- `npm run generate` — one-shot edition. Exit 0 on success or same-day skip, 1 on failure. `-- --force` repeats today's edition. `npm run generate:trial` renders the JPEG while ignoring seen titles; it stores nothing and does not publish, so it can be repeated freely.
+- `npm run frame -- status|arm|disarm|push` — talks to the frame directly (`src/frameCli.ts`). All but the local half of `status` need the frame awake.
+- `npm run dev` — preview on `127.0.0.1:3000`. Returns HTML, stores nothing, publishes nothing.
+- `npm test` — Jest.
 
-Testing notes & helpers
-- Unit tests are in `__tests__` and reference code under `src/`. Tests use module aliases configured in `jest.config.js`.
-- If a test interacts with file I/O (seenTitles.json) or Puppeteer, prefer mocking those services instead of touching disk or launching browsers in unit tests. The repo includes several service unit tests already under `__tests__/services/`.
+## Daily flow
 
-Common edits & examples
-- To adjust the main-page styling, edit `src/templates/NewStyle.css`. `HtmlService` embeds this CSS into the generated HTML (`{{css}}` placeholder).
-- To change feed sources or categories, update `src/app.ts` where `RssService.fetchLatestItems` is called (URLs and category labels).
+1. 07:00: `EditionPipeline.run()` fetches the feeds, picks stories, renders `output/frontpage.jpg`, publishes it as `output/editions/frontpage-YYYY-MM-DD.jpg`, and only then stores volume, date lock and seen titles.
+2. 07:30 (`FRAME_PULL_TIME`): the frame calls `GET /eink_pull?device_id=&pull_id=&cron_time=&battery=` with header `X-Access-Token`.
+3. The server answers HTTP 200 with `{"status":200,"type":"SHOW","message":"..","data":{"next_cron_time":"<UTC>","image_url":"<publicUrl>/frame/<name>"}}`, or `{"status":204,"message":"..","data":{"next_cron_time":"<UTC>"}}` when there is nothing new.
+4. The frame downloads `GET /frame/<name>` and then calls `GET /eink_signal?pull_id=&success=1`.
 
-Troubleshooting quick wins
-- If `npm run dev` fails: ensure dependencies installed and `ts-node` is present. For Puppeteer-related crashes, try launching with `args: ['--no-sandbox']` in `ImageService`.
-- If Jest fails to resolve imports, verify `jest.config.js` moduleNameMapper matches `package.json` module aliases.
+The edition is made only half an hour before the pull so it carries the morning's news. The frame may wake up to 30 minutes early (reported, not measured); a pull that arrives before the edition is ready gets "nothing new" and a wake time 30 minutes later.
 
-If anything here is inaccurate or you'd like more detail (e.g., examples of mocking StorageService or Puppeteer), tell me which area to expand and I will iterate.
+Every accepted pull must be answered with a `next_cron_time` in the future. Without one the frame has no next wake and has to be woken and re-armed by hand. `frameServer.ts` therefore answers "nothing new" with a wake time even when handling the pull throws.
+
+## Layout
+
+Entry points:
+
+- `src/scheduler.ts` — the service. Resolves frame settings, starts the pull server, schedules the edition, catches up at start when today's cron time has passed, logs each frame problem once (checked every 15 minutes).
+- `src/cli.ts` — one-shot edition.
+- `src/frameCli.ts` — thin wiring for `npm run frame`. Logic is in `src/services/FrameCommands.ts`.
+- `src/app.ts` — preview server. Calls the pipeline with `dryRun: true`.
+- `src/createEditionPipeline.ts` — wiring: `createEditionPipeline`, `createEditionStore`, `createEditionState`, `createFramePullService`. The pull side reads the directories the pipeline writes, so `npm run generate` and a running service see each other's work.
+- `src/config.ts` — environment via `dotenv` (`loadConfig`), plus `resolveFrameServerSettings`, which validates everything the pull server needs and throws a readable error. See `.env.example`.
+
+Edition:
+
+- `src/services/EditionPipeline.ts` — fetch, pick, render, publish, then store state. A failed feed becomes an empty category. The run fails only when no main story can be chosen or rendering or publishing fails; then nothing is stored and the day can be retried.
+- `src/services/EditionRunner.ts` — retries a failed run every 10 minutes, six times.
+- `src/services/RssService.ts` — 15 s timeout and two retries per feed; drops items without title or content, and links that are not http(s).
+- `src/services/WeatherService.ts` — Open-Meteo with a 10 s deadline. Failure gives the "weather unknown" text, never a failed edition.
+- `src/services/HtmlService.ts` — fills `src/templates/NewTemplate.html` and `NewStyle.css`. Article content goes through `src/utils/ArticleText.ts` (`toPlainParagraphs`): plain escaped text in `<p>` elements, no other markup from the feed survives.
+- `src/services/ImageService.ts` — Puppeteer, viewport 2160×3060, JPEG quality 90. JavaScript is disabled and every request is screened by `src/utils/NetworkGuard.ts`: only `data:` URLs and http(s) URLs that resolve to public addresses load. Keep both in place; the frame's own API on the LAN has no authentication.
+- `src/services/EditionState.ts` — `data/volume.txt`, `data/last-edition.txt`, `data/seenTitles.json`, `data/frame-state.json`. Writes are write-to-temp then rename. Volume and seen titles are seeded on first use from `src/services/volume.txt` and `src/services/seenTitles.json`, which are not written at runtime.
+- `src/services/StorageService.ts` — seen titles. A corrupt file is renamed to `<file>.corrupt-<timestamp>` and treated as empty.
+
+Frame:
+
+- `src/services/DisplayPublisher.ts` — `EditionStorePublisher` (default; puts the edition where the frame pulls from) and `Bloomin8UploadPublisher` (direct upload, used by `frame push`).
+- `src/services/EditionStore.ts` — `output/editions/`. Atomic copy, dated names (`-2`, `-3` for same-day re-runs, because the frame can show a cached image for a reused name), keeps the two newest.
+- `src/services/FramePullService.ts` — all pull decisions, no sockets: which edition to offer, the next wake time, retries when today's edition is not ready (30 minutes, three per day), and `problems()` for the watchdog and `status`. Constants for the windows are at the top of the file.
+- `src/frameServer.ts` — Express routes `/eink_pull`, `/eink_signal`, `/frame/:name`. Checks, in order: token, `device_id`, source address.
+- `src/services/Bloomin8Client.ts` — HTTP client for the frame: `deviceInfo`, `pullSettings`, `configurePull`, `upload`. Errors are `Bloomin8Error` with `kind` `unreachable | http | response | device`.
+- `src/models/FrameState.ts` — shape of `data/frame-state.json`.
+- `src/utils/ZonedTime.ts` — local time in a zone to UTC and back (the frame takes UTC, the schedule is local). `src/utils/Token.ts` — constant-time token comparison. `src/utils/Scheduler.ts` — node-cron wrapper and `missedToday`.
+
+Other:
+
+- `src/resources/strings.ts` — all user-facing Dutch copy, log lines and CLI output. New text goes here. The `frameReply*` entries are protocol text sent to the frame and stay ASCII English.
+- `deploy/enews.service` — systemd unit, a draft that has never been started.
+
+## Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `EDITION_CRON` / `EDITION_TZ` | `0 7 * * *` / `Europe/Amsterdam` | When the edition is generated. |
+| `OUTPUT_PATH` / `DATA_DIR` | `output/frontpage.jpg` / `data` | Editions are published to `editions/` next to `OUTPUT_PATH`. |
+| `BLOOMIN8_HOST` | none | The frame. As an IP literal it also enables the source-address check. |
+| `BLOOMIN8_PULL_TOKEN` | none, required for `npm start` | Shared secret, 32+ characters. |
+| `BLOOMIN8_DEVICE_ID` | none | When set, only this frame may pull. |
+| `FRAME_SERVER_BIND` | none, required for `npm start` | LAN address to listen on. `0.0.0.0` and `::` are refused. |
+| `FRAME_SERVER_PORT` | `8080` | |
+| `FRAME_PUBLIC_URL` | `http://<bind>:<port>` | Base URL the frame is told to use. |
+| `FRAME_PULL_TIME` | `07:30` | Daily pull, local to `EDITION_TZ`. |
+| `BLOOMIN8_GALLERY` / `BLOOMIN8_SHOW_NOW` | `default` / on | Only for `frame push`. |
+| `PUPPETEER_NO_SANDBOX` | off | Containers only. |
+
+## Security constraints to keep
+
+- The frame's API is unauthenticated and unencrypted; this cannot be fixed here. The pull token is readable from the frame and travels in clear text, so the source-address and `device_id` checks back it up.
+- The pull server binds to one LAN address, never a wildcard, so it is not exposed on the NordVPN or Meshnet interfaces of the host. NordVPN on the host may block inbound LAN traffic; see `docs/frame-setup.md`.
+- `/frame/:name` has no token check (it is not known whether the frame sends the token on the download). It serves only the current or last-offered edition by exact name.
+- The CLI never prints the token, only whether the frame's copy matches.
+- Feed content is untrusted: keep `toPlainParagraphs`, the disabled JavaScript and the request screening.
+
+## State and preview
+
+`ItemPicker` reads seen titles from the injected `StorageService` and writes them only through `remember`, which the pipeline calls after the edition is rendered and published. Preview passes `persist: false` and never calls `remember`, so refreshing localhost does not burn headlines or the issue number. `AdditionalData` only holds the volume it is given; it does not touch the disk.
+
+## Tests
+
+`npm test` runs Jest. Puppeteer, RSS, Open-Meteo and the frame are mocked or injected; `__tests__/src/frameServer.test.ts` uses real HTTP on `127.0.0.1` with a random port. Tests that need files use a temporary directory. Do not point tests at `data/`, `output/` or a real frame. `npm run generate` needs network access and a local Chromium (Puppeteer downloads one).
+
+Do not schedule the edition on a GitHub-hosted runner: it cannot reach the frame. `.github/workflows/test.yml` stays pull-request unit tests only.
+
+`src/frameCli.ts` sets `process.exitCode` instead of calling `process.exit()`: on Windows, exiting while `fetch` is still closing its connection aborts Node with an assertion and a wrong exit code.

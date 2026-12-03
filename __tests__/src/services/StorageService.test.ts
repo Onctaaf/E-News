@@ -1,63 +1,78 @@
 // __tests__/src/services/StorageService.test.ts
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { StorageService } from '@services/StorageService';
-import * as fs from 'fs';
-import * as path from 'path';
-
-jest.mock('fs');
-jest.mock('path');
 
 describe('StorageService', () => {
+    let dir: string;
+    let filePath: string;
     let storageService: StorageService;
-    const fileName = 'seenTitles.json';
-    const filePath = '/mocked/path/seenTitles.json';
 
     beforeEach(() => {
-        (path.resolve as jest.Mock).mockReturnValue(filePath);
-        storageService = new StorageService(fileName);
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'enews-storage-'));
+        filePath = path.join(dir, 'seenTitles.json');
+        storageService = new StorageService(filePath);
     });
 
     afterEach(() => {
-        jest.clearAllMocks();
+        jest.restoreAllMocks();
+        fs.rmSync(dir, { recursive: true, force: true });
     });
 
     it('reads seen titles successfully', () => {
-        const titles = ['Title 1', 'Title 2'];
-        (fs.existsSync as jest.Mock).mockReturnValue(true);
-        (fs.readFileSync as jest.Mock).mockReturnValue(JSON.stringify(titles));
+        fs.writeFileSync(filePath, JSON.stringify(['Title 1', 'Title 2']), 'utf-8');
 
-        const result = storageService.readSeenTitles();
-
-        expect(result).toEqual(titles);
-        expect(fs.existsSync).toHaveBeenCalledWith(filePath);
-        expect(fs.readFileSync).toHaveBeenCalledWith(filePath, 'utf-8');
+        expect(storageService.readSeenTitles()).toEqual(['Title 1', 'Title 2']);
     });
 
     it('returns empty array if file does not exist', () => {
-        (fs.existsSync as jest.Mock).mockReturnValue(false);
-
-        const result = storageService.readSeenTitles();
-
-        expect(result).toEqual([]);
-        expect(fs.existsSync).toHaveBeenCalledWith(filePath);
-        expect(fs.readFileSync).not.toHaveBeenCalled();
+        expect(storageService.readSeenTitles()).toEqual([]);
     });
 
     it('returns empty array if file is empty', () => {
-        (fs.existsSync as jest.Mock).mockReturnValue(true);
-        (fs.readFileSync as jest.Mock).mockReturnValue('');
+        fs.writeFileSync(filePath, '', 'utf-8');
 
-        const result = storageService.readSeenTitles();
-
-        expect(result).toEqual([]);
-        expect(fs.existsSync).toHaveBeenCalledWith(filePath);
-        expect(fs.readFileSync).toHaveBeenCalledWith(filePath, 'utf-8');
+        expect(storageService.readSeenTitles()).toEqual([]);
+        expect(fs.existsSync(filePath)).toBe(true);
     });
 
-    it('writes seen titles successfully', () => {
-        const titles = ['Title 1', 'Title 2'];
+    it('writes seen titles and leaves no temporary file', () => {
+        storageService.writeSeenTitles(['Title 1', 'Title 2']);
 
-        storageService.writeSeenTitles(titles);
+        expect(JSON.parse(fs.readFileSync(filePath, 'utf-8'))).toEqual(['Title 1', 'Title 2']);
+        expect(fs.readdirSync(dir)).toEqual(['seenTitles.json']);
+    });
 
-        expect(fs.writeFileSync).toHaveBeenCalledWith(filePath, JSON.stringify(titles, null, 2), 'utf-8');
+    it('replaces an existing file', () => {
+        storageService.writeSeenTitles(['Oud']);
+        storageService.writeSeenTitles(['Oud', 'Nieuw']);
+
+        expect(storageService.readSeenTitles()).toEqual(['Oud', 'Nieuw']);
+    });
+
+    it('sets a file cut short by a power loss aside and starts empty', () => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        fs.writeFileSync(filePath, '["Title 1", "Tit', 'utf-8');
+
+        expect(storageService.readSeenTitles()).toEqual([]);
+
+        const files = fs.readdirSync(dir);
+        expect(files).toHaveLength(1);
+        expect(files[0]).toMatch(/^seenTitles\.json\.corrupt-\d+$/);
+        expect(fs.readFileSync(path.join(dir, files[0]), 'utf-8')).toBe('["Title 1", "Tit');
+        expect(warn).toHaveBeenCalledTimes(1);
+
+        storageService.writeSeenTitles(['Nieuw']);
+        expect(storageService.readSeenTitles()).toEqual(['Nieuw']);
+    });
+
+    it('treats JSON that is not a list as corrupt and drops entries that are not text', () => {
+        jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        fs.writeFileSync(filePath, '{"titles":[]}', 'utf-8');
+        expect(storageService.readSeenTitles()).toEqual([]);
+
+        fs.writeFileSync(filePath, '["Goed", 3, null, "Ook goed"]', 'utf-8');
+        expect(storageService.readSeenTitles()).toEqual(['Goed', 'Ook goed']);
     });
 });

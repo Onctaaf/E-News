@@ -7,9 +7,10 @@
 </head>
 
 <body>
-    <div class="container">
+    <!-- halftone background covering entire page -->
+    <div class="container textClip">
         <header class="header">
-            <div class="title-container">
+            <div class="title-container textClip">
                 <h1 class="KrantTitel">E-News</h1>
             </div>
             <div class="hor-divider"></div>
@@ -20,8 +21,11 @@
             </div>
         </header>
 
-        <img id="articleImage" src="{{mainImage}}" alt="test">
-        <h1 id="mainTitle" class="main-article-title">{{mainStoryTitle}}</h1>
+        <div class="halftone-parent">
+            <img class="main-halftone halftone" src="{{halftoneImage}}" alt=""/>
+            <img id="articleImage" src="{{mainImage}}" alt="test">
+        </div>
+        <h1 id="mainTitle" class="main-article-title textClip">{{mainStoryTitle}}</h1>
         <!-- <div id="mainContent">
                 <p>
                     {{MainContent}}
@@ -47,12 +51,20 @@
         <div class="subStoryLayout">
                 <div class="subStoryVert">
 
-                    <img class="subArticleImage" src="{{subStory1Image}}" alt="test">
+                    <div class="halftone-parent">
+                        <img class="sub-halftone halftone" src="{{halftoneImage}}" alt=""/>
+                        <img class="subArticleImage" src="{{subStory1Image}}" alt="test">
+                    </div>
                     <h2 class="sub-article-title">{{subStory1Title}}</h2>
                 </div>
                 <div class="subStoryVert">
-                    <img class="subArticleImage" src="{{subStory2Image}}" alt="test">
+                    
+                    <div class="halftone-parent">
+                        <img class="sub-halftone halftone" src="{{halftoneImage}}" alt=""/>
+                        <img class="subArticleImage" src="{{subStory2Image}}" alt="test">
+                    </div>
                     <h2 class="sub-article-title">{{subStory2Title}}</h2>
+                    <br/>
                 </div>
             </div>
 

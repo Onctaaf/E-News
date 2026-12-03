@@ -2,18 +2,37 @@
 import { ItemPicker } from '@services/ItemPicker';
 import { NewsItem } from '@models/NewsItem';
 import { StorageService } from '@services/StorageService';
+import { strings } from '@src/resources/strings';
 
 jest.mock('@services/StorageService');
+jest.mock('@models/AdditionalData', () => {
+    return {
+        AdditionalData: class MockAdditionalData {
+            weather = { maxTemp: 10, precipitation: '0%', weatherCode: 'Helder' };
+            volume: number;
+
+            constructor(volume = 0) {
+                this.volume = volume;
+            }
+
+            initialize = jest.fn().mockResolvedValue(undefined);
+        },
+    };
+});
+
+function createStorage(seen: string[] = []): jest.Mocked<StorageService> {
+    return {
+        readSeenTitles: jest.fn().mockReturnValue(seen),
+        writeSeenTitles: jest.fn(),
+    } as unknown as jest.Mocked<StorageService>;
+}
 
 describe('ItemPicker', () => {
     let itemPicker: ItemPicker;
     let storageServiceMock: jest.Mocked<StorageService>;
 
     beforeEach(() => {
-        storageServiceMock = new StorageService('mockFile.json') as jest.Mocked<StorageService>;
-        storageServiceMock.readSeenTitles.mockReturnValue([]);
-        storageServiceMock.writeSeenTitles.mockImplementation(() => {});
-
+        storageServiceMock = createStorage();
         itemPicker = new ItemPicker(storageServiceMock);
     });
 
@@ -85,9 +104,7 @@ describe('ItemPicker', () => {
         const schaatsen: NewsItem[] = [];
         const algemeen: NewsItem[] = [];
 
-        storageServiceMock.readSeenTitles.mockReturnValue(['title1']);
-
-        // Re-instantiate ItemPicker after setting up the mock
+        storageServiceMock = createStorage(['title1']);
         itemPicker = new ItemPicker(storageServiceMock);
 
         const mainStory = itemPicker.chooseMainStory(politiek, formule1, schaatsen, algemeen);
@@ -106,9 +123,7 @@ describe('ItemPicker', () => {
         const schaatsen: NewsItem[] = [];
         const algemeen: NewsItem[] = [];
 
-        storageServiceMock.readSeenTitles.mockReturnValue(['title1', 'title2', 'title3']);
-
-        // Re-instantiate ItemPicker after setting up the mock
+        storageServiceMock = createStorage(['title1', 'title2', 'title3']);
         itemPicker = new ItemPicker(storageServiceMock);
 
         const mainStory = itemPicker.chooseMainStory(politiek, formule1, schaatsen, algemeen);
@@ -167,9 +182,7 @@ describe('ItemPicker', () => {
         ];
         const seenTitles: string[] = ['title1'];
 
-        storageServiceMock.readSeenTitles.mockReturnValue(seenTitles);
-
-        // Re-instantiate ItemPicker after setting up the mock
+        storageServiceMock = createStorage(seenTitles);
         itemPicker = new ItemPicker(storageServiceMock);
 
         const frontPage = await itemPicker.pickItems([items[0]], [items[1]], [items[2]], [items[3]]);
@@ -178,18 +191,39 @@ describe('ItemPicker', () => {
         expect(frontPage.subStories.length).toBe(2);
     });
 
-    it('pickItems returns empty frontPage if stories are empty', async () => {
-        const items: NewsItem[] = [];
-        const seenTitles: string[] = ['title2'];
+    it('persists chosen titles through the injected storage service', async () => {
+        const politiek = [new NewsItem('main', '<p>a</p>', 'Politiek', 'q', 'd', 'i')];
+        const formule1 = [new NewsItem('sub', '<p>b</p>', 'Formule 1', 'q', 'd', 'i')];
 
-        storageServiceMock.readSeenTitles.mockReturnValue(seenTitles);
+        await itemPicker.pickItems(politiek, formule1, [], []);
 
-        // Re-instantiate ItemPicker after setting up the mock
+        expect(storageServiceMock.writeSeenTitles).toHaveBeenCalledWith(
+            expect.arrayContaining(['main', 'sub']),
+        );
+    });
+
+    it('picks already seen stories and does not store them when ignoreSeen is set', async () => {
+        storageServiceMock = createStorage(['main', 'sub']);
         itemPicker = new ItemPicker(storageServiceMock);
+        const politiek = [
+            new NewsItem('main', '<p>a</p>', 'Politiek', 'q', 'd', 'i'),
+            new NewsItem('later', '<p>c</p>', 'Politiek', 'q', 'd', 'i'),
+        ];
+        const formule1 = [new NewsItem('sub', '<p>b</p>', 'Formule 1', 'q', 'd', 'i')];
 
-        const frontPage = await itemPicker.pickItems(items, [], [], []);
+        const frontPage = await itemPicker.pickItems(politiek, formule1, [], [], { ignoreSeen: true });
 
-        expect(frontPage.mainStory).toBeUndefined()
-        expect(frontPage.subStories.length).toBe(0);
+        expect(frontPage.mainStory.title).toBe('main');
+        expect(frontPage.subStories.map(story => story.title)).toEqual(['sub']);
+        expect(storageServiceMock.writeSeenTitles).not.toHaveBeenCalled();
+    });
+
+    it('chooseMainStory throws when every feed is empty', () => {
+        expect(() => itemPicker.chooseMainStory([], [], [], [])).toThrow(strings.noMainStory);
+    });
+
+    it('pickItems throws when no story can be chosen', async () => {
+        await expect(itemPicker.pickItems([], [], [], [])).rejects.toThrow(strings.noMainStory);
+        expect(storageServiceMock.writeSeenTitles).not.toHaveBeenCalled();
     });
 });

@@ -60,6 +60,10 @@ describe('EditionPipeline', () => {
             bloomin8ShowNow: true,
             frameServerPort: 8080,
             framePullTime: '06:00',
+            playlistDir: dataDir,
+            playlistPublishDir: dataDir,
+            playlistUiPort: 8091,
+            playlistDither: 'off',
             port: 3000,
             feeds,
         };

@@ -48,9 +48,10 @@ TimeoutStopSec=15
 # --- Hardening ---
 NoNewPrivileges=true
 ProtectSystem=strict
-# Both directories must exist before the unit starts, otherwise it fails with
-# status=226/NAMESPACE.
-ReadWritePaths=/opt/enews/data /opt/enews/output
+# These directories must exist before the unit starts, otherwise it fails with
+# status=226/NAMESPACE. playlist/ holds the afternoon photos (ready/ is created
+# inside it). output/playlist is created under output/.
+ReadWritePaths=/opt/enews/data /opt/enews/output /opt/enews/playlist
 ProtectHome=true
 PrivateTmp=true
 ProtectKernelModules=true

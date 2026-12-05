@@ -1,6 +1,6 @@
 require('module-alias/register');
 import { loadConfig, normalizeBaseUrl, resolveFrameServerSettings, FrameServerSettings } from '@src/config';
-import { createEditionState, createEditionStore } from './createEditionPipeline';
+import { createEditionState, createEditionStore, createPlaylistLibrary } from './createEditionPipeline';
 import { Bloomin8Client } from '@services/Bloomin8Client';
 import { FrameCommands, parseFrameArgs } from '@services/FrameCommands';
 import { strings } from '@src/resources/strings';
@@ -41,6 +41,7 @@ async function main(): Promise<number> {
         settingsError,
         editions: createEditionStore(config),
         state: createEditionState(config),
+        playlist: settings?.photoTime ? createPlaylistLibrary(config) : undefined,
         print: line => console.log(line),
     });
 

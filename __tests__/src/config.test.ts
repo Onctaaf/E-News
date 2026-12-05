@@ -1,4 +1,4 @@
-import { loadConfig, normalizeBaseUrl, resolveFrameServerSettings } from '@src/config';
+import { loadConfig, normalizeBaseUrl, resolveFrameServerSettings, resolvePlaylistUi } from '@src/config';
 
 const TOKEN = 'k'.repeat(64);
 
@@ -12,6 +12,9 @@ describe('loadConfig', () => {
 
         expect(config.editionCron).toBe('0 7 * * *');
         expect(config.framePullTime).toBe('07:30');
+        expect(config.playlistPullTime).toBe('11:00');
+        expect(config.playlistUiPort).toBe(8091);
+        expect(config.playlistDither).toBe('off');
         expect(config.frameServerPort).toBe(8080);
         expect(config.bloomin8PullToken).toBeUndefined();
         expect(config.frameServerBind).toBeUndefined();
@@ -60,6 +63,7 @@ describe('resolveFrameServerSettings', () => {
             port: 8080,
             publicUrl: 'http://192.168.1.20:8080',
             pullTime: '07:30',
+            photoTime: '11:00',
             timeZone: 'Europe/Amsterdam',
             deviceId: undefined,
             allowedSourceIp: '192.168.1.50',
@@ -109,5 +113,54 @@ describe('resolveFrameServerSettings', () => {
 
         expect(named.allowedSourceIp).toBeUndefined();
         expect(missing.allowedSourceIp).toBeUndefined();
+    });
+
+    it('turns the photo slot off when PLAYLIST_PULL_TIME is blank', () => {
+        const settings = resolveFrameServerSettings(configFor({ ...complete, PLAYLIST_PULL_TIME: '  ' }));
+
+        expect(settings.photoTime).toBeUndefined();
+        expect(resolvePlaylistUi(configFor({ ...complete, PLAYLIST_PULL_TIME: '  ' }), settings)).toBeNull();
+    });
+
+    it('refuses a photo slot that is not a time or that repeats the paper slot', () => {
+        expect(() => resolveFrameServerSettings(configFor({ ...complete, PLAYLIST_PULL_TIME: 'elf' })))
+            .toThrow('PLAYLIST_PULL_TIME');
+        expect(() => resolveFrameServerSettings(configFor({ ...complete, PLAYLIST_PULL_TIME: '07:30' })))
+            .toThrow('PLAYLIST_PULL_TIME');
+    });
+});
+
+describe('resolvePlaylistUi', () => {
+    const complete = {
+        BLOOMIN8_PULL_TOKEN: TOKEN,
+        BLOOMIN8_HOST: 'http://192.168.1.50',
+        FRAME_SERVER_BIND: '192.168.1.20',
+        PLAYLIST_UI_TOKEN: 'zomerzin',
+    };
+
+    it('returns the page settings when the passphrase is its own secret', () => {
+        const config = configFor(complete);
+        const frame = resolveFrameServerSettings(config);
+
+        expect(resolvePlaylistUi(config, frame)).toEqual({
+            token: 'zomerzin',
+            bind: '192.168.1.20',
+            port: 8091,
+            photoTime: '11:00',
+        });
+    });
+
+    it('refuses a missing passphrase, the pull token, a clashing port, or a dither', () => {
+        const without = configFor({ ...complete, PLAYLIST_UI_TOKEN: '' });
+        expect(() => resolvePlaylistUi(without, resolveFrameServerSettings(without))).toThrow('PLAYLIST_UI_TOKEN');
+
+        const reused = configFor({ ...complete, PLAYLIST_UI_TOKEN: TOKEN });
+        expect(() => resolvePlaylistUi(reused, resolveFrameServerSettings(reused))).toThrow('BLOOMIN8_PULL_TOKEN');
+
+        const clash = configFor({ ...complete, PLAYLIST_UI_PORT: '8080' });
+        expect(() => resolvePlaylistUi(clash, resolveFrameServerSettings(clash))).toThrow('PLAYLIST_UI_PORT');
+
+        const dither = configFor({ ...complete, PLAYLIST_DITHER: 'spectra' });
+        expect(() => resolvePlaylistUi(dither, resolveFrameServerSettings(dither))).toThrow('PLAYLIST_DITHER');
     });
 });

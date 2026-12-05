@@ -50,6 +50,15 @@ export const strings = {
         'FRAME_SERVER_BIND moet het LAN-adres van deze machine zijn (bijvoorbeeld 192.168.1.25), niet leeg en niet 0.0.0.0',
     framePortInvalid: 'FRAME_SERVER_PORT moet een poortnummer tussen 1 en 65535 zijn',
     framePullTimeInvalid: (value: string) => `FRAME_PULL_TIME moet HH:MM zijn, kreeg "${value}"`,
+    playlistPullTimeInvalid: (value: string) => `PLAYLIST_PULL_TIME moet HH:MM zijn of leeg, kreeg "${value}"`,
+    playlistPullTimeSame: 'PLAYLIST_PULL_TIME moet een ander tijdstip zijn dan FRAME_PULL_TIME',
+    playlistTokenInvalid: (min: number) =>
+        `PLAYLIST_UI_TOKEN ontbreekt of is korter dan ${min} tekens. Zet een wachtzin in .env. Zonder fotolijst: zet PLAYLIST_PULL_TIME leeg (de standaard is 11:00).`,
+    playlistTokenReused:
+        'PLAYLIST_UI_TOKEN moet een andere wachtzin zijn dan BLOOMIN8_PULL_TOKEN. Die waarde staat op het scherm.',
+    playlistPortInvalid: 'PLAYLIST_UI_PORT moet een poortnummer tussen 1 en 65535 zijn',
+    playlistPortClash: 'PLAYLIST_UI_PORT moet een andere poort zijn dan FRAME_SERVER_PORT',
+    playlistDitherUnsupported: (value: string) => `PLAYLIST_DITHER ondersteunt alleen "off", kreeg "${value}"`,
     frameSourceCheckOff:
         'BLOOMIN8_HOST is geen IP-adres: de controle op het bronadres van het scherm staat uit',
 
@@ -64,6 +73,17 @@ export const strings = {
         `Pull: scherm krijgt ${name} (batterij ${battery(level)}), volgende pull ${next}`,
     framePullNothing: (level: number | null, next: string, todayReady: boolean) =>
         `Pull: niets nieuws${todayReady ? '' : ', editie van vandaag is nog niet klaar'} (batterij ${battery(level)}), volgende pull ${next}`,
+    framePullPhotoEmpty: (level: number | null, next: string) =>
+        `Pull: geen foto in de fotolijst, de krant blijft staan (batterij ${battery(level)}), volgende pull ${next}`,
+    playlistEmpty: (time: string) =>
+        `De fotolijst is leeg. Om ${time} blijft de krant op het scherm tot de volgende ochtend.`,
+    playlistOfferFailed: (message: string) => `Foto klaarzetten mislukt: ${message}. De krant blijft staan.`,
+    playlistStateCorrupt: (filePath: string, backup: string) =>
+        `${filePath} is onleesbaar en is opzijgezet als ${backup}. De fotogeschiedenis begint opnieuw.`,
+    playlistUiRunning: (bind: string, port: number) => `Fotolijst-pagina luistert op http://${bind}:${port}`,
+    playlistUiListenFailed: (bind: string, port: number, code: string) =>
+        `Fotolijst-pagina kan niet luisteren op ${bind}:${port} (${code}). Klopt PLAYLIST_UI_PORT?`,
+    playlistLoginRejected: 'Fotolijst-pagina: wachtzin geweigerd',
     framePullFailed: (message: string) => `Fout bij het afhandelen van een verzoek van het scherm: ${message}`,
     frameDownloaded: (name: string) => `Scherm heeft ${name} opgehaald`,
     frameConfirmed: (name: string) => `Scherm bevestigt dat ${name} wordt getoond`,
@@ -110,7 +130,7 @@ export const strings = {
     cliUsage: [
         'Gebruik: npm run frame -- <opdracht>',
         '  status                 toont de laatste pull en, als het scherm wakker is, de instellingen ervan',
-        '  arm                    zet schedule pull aan met de eerstvolgende FRAME_PULL_TIME',
+        '  arm                    zet schedule pull aan met het eerstvolgende slot (krant of foto)',
         '  arm --in <minuten>     zet schedule pull aan met een eerste pull over zoveel minuten (om te testen)',
         '  arm --at <UTC-tijd>    zet schedule pull aan met een eerste pull op bijvoorbeeld 2026-12-05T06:30:00Z',
         '  disarm                 zet schedule pull uit',
@@ -121,7 +141,7 @@ export const strings = {
     cliBadTime: '--at verwacht een UTC-tijd in de toekomst, bijvoorbeeld 2026-12-05T06:30:00Z',
     cliNoEdition: 'Er is nog geen editie om te versturen. Voer eerst "npm run generate" uit.',
     cliArmed: (url: string, cronTime: string) =>
-        `Schedule pull staat aan. Het scherm haalt de editie op bij ${url}; eerste pull om ${cronTime} (UTC).`,
+        `Schedule pull staat aan. Het scherm haalt op bij ${url}; eerste pull om ${cronTime} (UTC).`,
     cliArmReminder: 'De dienst (npm start) moet op dat moment draaien en bereikbaar zijn voor het scherm.',
     cliArmNotApplied: 'Het scherm nam de instellingen niet over. Controleer de uitvoer van "npm run frame -- status".',
     cliDisarmed: 'Schedule pull staat uit.',
@@ -152,4 +172,30 @@ export const strings = {
     cliStatusNextWake: (next: string | null) => `  volgende wake: ${next ?? 'niet ingesteld'}`,
     cliStatusClock: (driftSeconds: number) => `  klok van het scherm wijkt ${driftSeconds} s af van deze machine`,
     cliStatusPullUnsupported: (message: string) => `  schedule pull kon niet worden uitgelezen: ${message}`,
+    cliStatusPlaylist: (on: boolean) => `  fotolijst: ${on ? 'aan' : 'uit'}`,
+    cliStatusPhotoWake: (next: string | null) => `  foto-slot: ${next ?? 'uit'}`,
+    cliStatusLastPhoto: (id: string | null) => `  laatste foto: ${id ?? 'geen'}`,
+
+    // Phone page for the afternoon photo. Dutch, shown on the home Wi-Fi only.
+    playlistPageTitle: 'Fotolijst',
+    playlistPageIntro: 'Na de krant toont het scherm één foto tot de volgende ochtend.',
+    playlistLoginLabel: 'Wachtzin',
+    playlistLoginButton: 'Openen',
+    playlistLoginFailed: 'Wachtzin klopt niet.',
+    playlistLoginRequired: 'Eerst de wachtzin invullen.',
+    playlistEmptyPool: 'Er staan geen foto\'s klaar. De krant blijft de hele dag op het scherm.',
+    playlistNextPhoto: (label: string, time: string) => `Volgende foto om ${time}: ${label}`,
+    playlistLastShown: (date: string) => `laatst getoond op ${date}`,
+    playlistNeverShown: 'nog niet getoond',
+    playlistAddHint: 'Kies een of meer foto\'s van deze telefoon.',
+    playlistAddButton: 'Foto\'s toevoegen',
+    playlistRemove: 'Verwijder',
+    playlistRemoved: 'Foto verwijderd.',
+    playlistAdded: (name: string) => `${name} staat in de lijst.`,
+    playlistRejected: (name: string) => `${name} is geen bruikbare foto en is niet toegevoegd.`,
+    playlistTooBig: (name: string) => `${name} is groter dan 30 MB en is niet toegevoegd.`,
+    playlistFileEmpty: (name: string) => `${name} is leeg en is niet toegevoegd.`,
+    playlistNoneChosen: 'Geen bestand gekozen.',
+    playlistTooMany: 'Te veel bestanden tegelijk. Voeg ze in een kleiner groepje toe.',
+    playlistUploadFailed: (message: string) => `Toevoegen mislukt: ${message}`,
 };

@@ -5,14 +5,14 @@ import Busboy from 'busboy';
 import sharp from 'sharp';
 import { PLAYLIST_UPLOAD_LIMIT, PlaylistUiSettings } from '@src/config';
 import { strings } from '@src/resources/strings';
-import { PlaylistImageError } from '@services/PlaylistImage';
+import { clampCrop, PlaylistImageError } from '@services/PlaylistImage';
 import { PlaylistLibrary } from '@services/PlaylistLibrary';
+import { PLAYLIST_PAGE_MAX_FILES, renderLoginPage, renderPoolPage } from '@src/playlistPage';
 import { tokenMatches } from '@utils/Token';
 
 const COOKIE = 'enews_playlist';
 /** Long enough that the phone is not asked again on later visits. Browsers cap this at 400 days. */
 const COOKIE_MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
-const MAX_FILES = 40;
 
 export interface PlaylistAppOptions {
     token: string;
@@ -47,7 +47,7 @@ export function createPlaylistApp(library: PlaylistLibrary, options: PlaylistApp
 
     app.get('/', (req, res) => {
         if (!cookieOk(req)) {
-            sendHtml(res, 200, renderLogin(null));
+            sendHtml(res, 200, renderLoginPage(null));
             return;
         }
         sendHtml(res, 200, renderPool(library, options.photoTime, []));
@@ -57,7 +57,7 @@ export function createPlaylistApp(library: PlaylistLibrary, options: PlaylistApp
         const given = typeof req.body?.passphrase === 'string' ? req.body.passphrase : '';
         if (!tokenMatches(given, options.token)) {
             console.warn(strings.playlistLoginRejected);
-            sendHtml(res, 401, renderLogin(strings.playlistLoginFailed));
+            sendHtml(res, 401, renderLoginPage(strings.playlistLoginFailed));
             return;
         }
         res.setHeader('Set-Cookie', sessionCookie(options.token));
@@ -73,38 +73,79 @@ export function createPlaylistApp(library: PlaylistLibrary, options: PlaylistApp
             sendHtml(res, 400, renderPool(library, options.photoTime, [strings.playlistUploadFailed(message)]));
             return;
         }
-        const notes: string[] = [];
-        if (uploads.length === 0) {
-            notes.push(strings.playlistNoneChosen);
-        }
-        for (const upload of uploads) {
-            const label = cleanDisplayName(upload.filename);
-            if (upload.tooBig) {
-                notes.push(strings.playlistTooBig(label));
-                continue;
-            }
-            if (upload.data.length === 0) {
-                notes.push(strings.playlistFileEmpty(label));
-                continue;
-            }
-            try {
-                const saved = await library.add(upload.data, upload.filename);
-                notes.push(strings.playlistAdded(saved.label));
-            } catch (error) {
-                if (error instanceof PlaylistImageError) {
-                    notes.push(error.reason === 'empty'
-                        ? strings.playlistFileEmpty(label)
-                        : strings.playlistRejected(label));
-                } else {
-                    const message = error instanceof Error ? error.message : String(error);
-                    notes.push(strings.playlistUploadFailed(message));
-                }
-            }
-        }
-        if (uploads.truncated) {
-            notes.push(strings.playlistTooMany);
-        }
+        const notes = await storeUploads(library, uploads);
         sendHtml(res, 200, renderPool(library, options.photoTime, notes));
+    });
+
+    app.post('/draft', requireCookie, async (req, res) => {
+        let uploads: UploadBatch;
+        try {
+            uploads = await readUploads(req);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            sendJson(res, 400, { ok: false, message: strings.playlistUploadFailed(message) });
+            return;
+        }
+        const upload = uploads[0];
+        if (!upload) {
+            sendJson(res, 400, { ok: false, message: strings.playlistNoneChosen });
+            return;
+        }
+        const label = cleanDisplayName(upload.filename);
+        if (upload.tooBig) {
+            sendJson(res, 400, { ok: false, message: strings.playlistTooBig(label) });
+            return;
+        }
+        if (upload.data.length === 0) {
+            sendJson(res, 400, { ok: false, message: strings.playlistFileEmpty(label) });
+            return;
+        }
+        try {
+            const staged = await library.stage(upload.data, upload.filename);
+            sendJson(res, 200, { ok: true, id: staged.id, label: staged.label, width: staged.width, height: staged.height });
+        } catch (error) {
+            sendJson(res, 400, { ok: false, message: imageNote(error, label) });
+        }
+    });
+
+    app.get('/draft/:id/preview', requireCookie, async (req, res) => {
+        await sendPreview(res, () => library.draftPreview(paramId(req)));
+    });
+
+    app.post('/draft/:id/save', requireCookie, express.urlencoded({ extended: false, limit: '1kb' }), async (req, res) => {
+        try {
+            const saved = await library.commitDraft(paramId(req), clampCrop(req.body?.zoom, req.body?.focusX));
+            if (!saved) {
+                sendJson(res, 404, { ok: false, message: strings.playlistCropFailed });
+                return;
+            }
+            sendJson(res, 200, { ok: true, message: strings.playlistAdded(saved.label) });
+        } catch (error) {
+            sendJson(res, 400, { ok: false, message: imageNote(error, strings.playlistFallbackName) });
+        }
+    });
+
+    app.post('/draft/:id/discard', requireCookie, (req, res) => {
+        library.discardDraft(paramId(req));
+        sendJson(res, 200, { ok: true });
+    });
+
+    app.post('/crop', requireCookie, express.urlencoded({ extended: false, limit: '1kb' }), async (req, res) => {
+        const id = typeof req.body?.id === 'string' ? req.body.id : '';
+        try {
+            const saved = await library.recrop(id, clampCrop(req.body?.zoom, req.body?.focusX));
+            if (!saved) {
+                sendJson(res, 404, { ok: false, message: strings.playlistCropNoOriginal });
+                return;
+            }
+            sendJson(res, 200, { ok: true, message: strings.playlistCropSaved });
+        } catch (error) {
+            sendJson(res, 400, { ok: false, message: imageNote(error, strings.playlistFallbackName) });
+        }
+    });
+
+    app.get('/photo/:id/preview', requireCookie, async (req, res) => {
+        await sendPreview(res, () => library.photoPreview(paramId(req)));
     });
 
     app.post('/remove', requireCookie, express.urlencoded({ extended: false, limit: '1kb' }), (req, res) => {
@@ -114,13 +155,13 @@ export function createPlaylistApp(library: PlaylistLibrary, options: PlaylistApp
     });
 
     app.get('/thumb/:id', requireCookie, async (req, res) => {
-        const file = library.readyFile(req.params.id);
+        const file = library.readyFile(paramId(req));
         if (!file) {
             res.status(404).set('Cache-Control', 'no-store').end();
             return;
         }
         try {
-            const bytes = await sharp(file).rotate().resize({ width: 270 }).jpeg({ quality: 70 }).toBuffer();
+            const bytes = await sharp(file).rotate().resize({ width: 540 }).jpeg({ quality: 70 }).toBuffer();
             res.status(200)
                 .set('Content-Type', 'image/jpeg')
                 .set('Content-Length', String(bytes.length))
@@ -160,6 +201,45 @@ interface IncomingUpload {
 
 interface UploadBatch extends Array<IncomingUpload> {
     truncated: boolean;
+    zoom?: string;
+    focusX?: string;
+}
+
+async function storeUploads(library: PlaylistLibrary, uploads: UploadBatch): Promise<string[]> {
+    const notes: string[] = [];
+    if (uploads.length === 0) {
+        notes.push(strings.playlistNoneChosen);
+    }
+    const crop = uploads.length === 1 ? clampCrop(uploads.zoom, uploads.focusX) : undefined;
+    for (const upload of uploads) {
+        const label = cleanDisplayName(upload.filename);
+        if (upload.tooBig) {
+            notes.push(strings.playlistTooBig(label));
+            continue;
+        }
+        if (upload.data.length === 0) {
+            notes.push(strings.playlistFileEmpty(label));
+            continue;
+        }
+        try {
+            const saved = await library.add(upload.data, upload.filename, crop);
+            notes.push(strings.playlistAdded(saved.label));
+        } catch (error) {
+            notes.push(imageNote(error, label));
+        }
+    }
+    if (uploads.truncated) {
+        notes.push(strings.playlistTooMany);
+    }
+    return notes;
+}
+
+function imageNote(error: unknown, label: string): string {
+    if (error instanceof PlaylistImageError) {
+        return error.reason === 'empty' ? strings.playlistFileEmpty(label) : strings.playlistRejected(label);
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    return strings.playlistUploadFailed(message);
 }
 
 function readUploads(req: Request): Promise<UploadBatch> {
@@ -168,7 +248,12 @@ function readUploads(req: Request): Promise<UploadBatch> {
         uploads.truncated = false;
         const parser = Busboy({
             headers: req.headers,
-            limits: { files: MAX_FILES, fileSize: PLAYLIST_UPLOAD_LIMIT, fields: 5 },
+            limits: { files: PLAYLIST_PAGE_MAX_FILES, fileSize: PLAYLIST_UPLOAD_LIMIT, fields: 8 },
+        });
+        parser.on('field', (name, value) => {
+            if ((name === 'zoom' || name === 'focusX') && typeof value === 'string') {
+                uploads[name] = value;
+            }
         });
         parser.on('file', (name, stream, info) => {
             if (name !== 'photos') {
@@ -188,7 +273,7 @@ function readUploads(req: Request): Promise<UploadBatch> {
             });
             stream.on('close', () => {
                 uploads.push({
-                    filename: info.filename || 'foto',
+                    filename: info.filename || strings.playlistFallbackName,
                     data: tooBig ? Buffer.alloc(0) : Buffer.concat(chunks),
                     tooBig,
                 });
@@ -203,85 +288,27 @@ function readUploads(req: Request): Promise<UploadBatch> {
     });
 }
 
-function renderLogin(error: string | null): string {
-    const message = error ? `<p class="note">${escapeHtml(error)}</p>` : '';
-    return layout(strings.playlistPageTitle, `
-        <p>${escapeHtml(strings.playlistPageIntro)}</p>
-        ${message}
-        <form method="post" action="/login">
-            <label for="passphrase">${escapeHtml(strings.playlistLoginLabel)}</label>
-            <input id="passphrase" name="passphrase" type="password" autocomplete="current-password" required>
-            <button type="submit">${escapeHtml(strings.playlistLoginButton)}</button>
-        </form>
-    `);
-}
-
 function renderPool(library: PlaylistLibrary, photoTime: string, notes: string[]): string {
     const photos = library.list();
     const next = library.ensureNext();
-    const noteBlock = notes.map(note => `<p class="note">${escapeHtml(note)}</p>`).join('');
-    const summary = photos.length === 0
-        ? `<p>${escapeHtml(strings.playlistEmptyPool)}</p>`
-        : `<p class="next">${escapeHtml(strings.playlistNextPhoto(next?.label ?? '', photoTime))}</p>`;
-    const tiles = photos.map(photo => {
-        const when = photo.lastShown
-            ? strings.playlistLastShown(photo.lastShown)
-            : strings.playlistNeverShown;
-        return `
-            <li>
-                <img src="/thumb/${escapeHtml(photo.id)}" alt="${escapeHtml(photo.label)}">
-                <p>${escapeHtml(photo.label)}</p>
-                <p class="when">${escapeHtml(when)}</p>
-                <form method="post" action="/remove">
-                    <input type="hidden" name="id" value="${escapeHtml(photo.id)}">
-                    <button type="submit">${escapeHtml(strings.playlistRemove)}</button>
-                </form>
-            </li>`;
-    }).join('');
-    return layout(strings.playlistPageTitle, `
-        <p>${escapeHtml(strings.playlistPageIntro)}</p>
-        ${noteBlock}
-        ${summary}
-        <form method="post" action="/upload" enctype="multipart/form-data">
-            <label for="photos">${escapeHtml(strings.playlistAddHint)}</label>
-            <input id="photos" name="photos" type="file" accept="image/jpeg,image/png,image/heic,image/heif,.heic,.heif,.jpg,.jpeg,.png" multiple required>
-            <button type="submit">${escapeHtml(strings.playlistAddButton)}</button>
-        </form>
-        <ul class="grid">${tiles}</ul>
-    `);
+    return renderPoolPage(photos, next?.id ?? null, photoTime, notes);
 }
 
-function layout(title: string, body: string): string {
-    return `<!DOCTYPE html>
-<html lang="nl">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)}</title>
-<style>
-body { margin: 0; padding: 16px; font: 18px/1.4 system-ui, sans-serif; background: #f4f1ea; color: #1c1915; }
-main { max-width: 520px; margin: 0 auto; }
-h1 { font-size: 1.4rem; margin: 0 0 8px; }
-label { display: block; margin: 16px 0 8px; }
-input[type="password"], input[type="file"] { display: block; width: 100%; margin-bottom: 12px; font: inherit; }
-button { min-height: 48px; padding: 8px 16px; font: inherit; background: #1c1915; color: #f4f1ea; border: 0; }
-.note { background: #fff; padding: 8px 12px; }
-.next { font-weight: 600; }
-.grid { list-style: none; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.grid li { background: #fff; padding: 8px; }
-.grid img { width: 100%; height: auto; display: block; background: #ddd; }
-.grid p { margin: 8px 0 0; word-break: break-word; }
-.when { color: #5c564c; font-size: 0.85rem; }
-.grid button { width: 100%; margin-top: 8px; background: #6b2b2b; }
-</style>
-</head>
-<body>
-<main>
-<h1>${escapeHtml(title)}</h1>
-${body}
-</main>
-</body>
-</html>`;
+async function sendPreview(res: Response, load: () => Promise<Buffer | null>): Promise<void> {
+    try {
+        const bytes = await load();
+        if (!bytes || bytes.length === 0) {
+            res.status(404).set('Cache-Control', 'no-store').end();
+            return;
+        }
+        res.status(200)
+            .set('Content-Type', 'image/jpeg')
+            .set('Content-Length', String(bytes.length))
+            .set('Cache-Control', 'private, no-store')
+            .end(bytes);
+    } catch {
+        res.status(404).set('Cache-Control', 'no-store').end();
+    }
 }
 
 function sendHtml(res: Response, status: number, html: string): void {
@@ -289,6 +316,18 @@ function sendHtml(res: Response, status: number, html: string): void {
         .set('Content-Type', 'text/html; charset=utf-8')
         .set('Cache-Control', 'no-store')
         .send(html);
+}
+
+function sendJson(res: Response, status: number, body: unknown): void {
+    res.status(status)
+        .set('Content-Type', 'application/json; charset=utf-8')
+        .set('Cache-Control', 'no-store')
+        .send(JSON.stringify(body));
+}
+
+function paramId(req: Request): string {
+    const id = req.params.id;
+    return typeof id === 'string' ? id : '';
 }
 
 function sessionValue(token: string): string {
@@ -315,15 +354,7 @@ function readCookie(header: string | undefined, name: string): string | undefine
     return undefined;
 }
 
-function escapeHtml(value: string): string {
-    return value
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-}
-
 function cleanDisplayName(filename: string): string {
     const base = filename.replace(/\\/g, '/').split('/').pop()?.trim();
-    return base || 'foto';
+    return base || strings.playlistFallbackName;
 }

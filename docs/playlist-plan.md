@@ -56,26 +56,27 @@ Keep playlist files out of `output/editions/`. `EditionStore.current()` must rem
 
 `servable` must return that offered playlist file by exact name, and still refuse every other name. Same response rules as the edition: `image/jpeg`, exact `Content-Length`, `Cache-Control: no-store`, no redirect, no chunked encoding. `recordDownload` may set `shownEdition` to the playlist name. The next paper has a different name, so the morning SHOW still happens.
 
-Prepare at add time, not at 11:00. The wake should only copy a file that is already the right size.
+Prepare when the photo is saved, not at 11:00. The wake should only copy a file that is already the right size.
 
 Prepared JPEG, matching the newspaper that already painted on this panel:
 
 - 2160×3060, portrait.
 - Baseline JPEG, not progressive. Quality around 90.
-- Default crop is cover: scale until the panel is full, cut the overflow, centred. A `fit` mode (letterbox) can wait until someone asks.
+- Default crop is cover: scale until the panel is full, cut the overflow, centred. The phone can slide that window left or right (`focusX` 0–1) and zoom in from 1× to 3×. The vertical position stays centred. A `fit` mode (letterbox) is not offered.
+- The original bytes stay in `playlist/originals/<id>` so the same crop can be changed later. `playlist/ready/<id>.json` stores the label, zoom and focusX. A photo saved before originals existed cannot be recropped.
 - Reject a file that is not a decodable image, or that is empty.
 
 ## How pictures get into the pool
 
-The phone is the management tool. A page on the home Wi-Fi shows the pool as a grid of the prepared photos. Adding photos is the phone's own photo picker, several at a time. Removing one is a tap on its tile. The page names the photo the next 11:00 slot would use, and the last day each photo was shown. An empty pool says the newspaper stays up all day.
+The phone is the management tool. A page on the home Wi-Fi shows the pool as a grid of the prepared photos. Adding photos is the phone's own photo picker, several at a time. Each file is staged in `playlist/drafts/` and opened in a frame the shape of the panel: drag it left or right, or zoom in, then save. The same editor opens from a tile already in the list. Removing a tile asks for a second tap, then deletes the prepared file and the original. The page names the photo the next 11:00 slot would use, and the last day each photo was shown. An empty pool says the newspaper stays up all day. A draft that is never saved is removed after 12 hours. Without JavaScript the form still uploads, using the centred crop.
 
 The page is a second HTTP listener, started with the service, not a route on the pull server. The pull server stays without a login, and `/frame/:name` stays a bare JPEG for the frame. The page binds to `FRAME_SERVER_BIND` on `PLAYLIST_UI_PORT` (default `8091`). It refuses `0.0.0.0` and `::`, the same rule as the pull server. It is only reachable on the home LAN. On this Linux machine `8080` is the frame server and `8081` is published by the `tvtracker-gluetun` container. `8091` had no listener when checked on 2026-12-05.
 
-Access is one passphrase, `PLAYLIST_UI_TOKEN` in `.env`, compared in constant time. The first visit is a single field; the phone then keeps an HttpOnly, SameSite=Lax cookie long enough that it is not asked again on later visits. Do not reuse `BLOOMIN8_PULL_TOKEN`. That value sits on the frame and travels in clear text. Thumbnails, upload, and remove all require the cookie. There is no account system. The page is HTTP on the LAN, so the cookie is not `Secure`, and the page must not be given a public name. Human setup (the bookmark and where the passphrase lives) goes in `docs/frame-setup.md` when this is built.
+Access is one passphrase, `PLAYLIST_UI_TOKEN` in `.env`, compared in constant time. The first visit is a single field; the phone then keeps an HttpOnly, SameSite=Lax cookie long enough that it is not asked again on later visits. Do not reuse `BLOOMIN8_PULL_TOKEN`. That value sits on the frame and travels in clear text. Thumbnails, drafts, the crop preview, upload, and remove all require the cookie. There is no account system. The page is HTTP on the LAN, so the cookie is not `Secure`, and the page must not be given a public name. Human setup (the bookmark and where the passphrase lives) goes in `docs/frame-setup.md` when this is built.
 
-Each accepted upload is prepared immediately, then stored as `playlist/ready/<id>.jpg`, with the original filename as the label. The running pull service only reads that directory, so uploading while it is up is safe. A file that does not decode, or that is empty, is refused with a Dutch message; the other files in the same pick still go in. Accept JPEG, PNG, and HEIC, because a phone library sends HEIC. Cap the upload (30 MB is enough for a phone photo).
+Each accepted photo is prepared when it is saved, then stored as `playlist/ready/<id>.jpg`, with the original filename as the label. The running pull service only reads the `.jpg` files in that directory, so saving while it is up is safe. Drafts and originals live beside it (`playlist/drafts/`, `playlist/originals/`) and are never offered to the frame. A file that does not decode, or that is empty, is refused with a Dutch message; the other files in the same pick still go in. Accept JPEG, PNG, and HEIC, because a phone library sends HEIC. Cap the upload (30 MB is enough for a phone photo). Changing the crop rewrites the prepared JPEG only. A photo already offered today stays as it was copied; the frame gets the new crop the next time that photo is chosen.
 
-Removing a tile deletes that prepared file. A history entry whose file is gone is skipped at pick time.
+Removing a tile deletes that prepared file and its original. A history entry whose file is gone is skipped at pick time.
 
 There is no shell workflow for adding and removing photos. Prepare, pick, and history live in the playlist module; the page calls them. New user-facing text goes in `src/resources/strings.ts`, Dutch.
 
@@ -86,7 +87,7 @@ Picking, when the photo slot is offered:
 - Record the pick in `data/playlist-state.json` (shown id, date, published filename). Write temp-file then rename, same as the other state files. A corrupt file is set aside and the history starts empty.
 - Do not use `data/seenTitles.json`. That list is for headlines.
 
-Ownership on the server: the page runs as the `enews` user and writes the prepared files itself. That user must be able to read `playlist/` and write `playlist/ready/`, `output/playlist/` and `data/`. `deploy/enews.service` `ReadWritePaths` must include the new write directories or the unit fails with `status=226/NAMESPACE`.
+Ownership on the server: the page runs as the `enews` user and writes the prepared files, originals and drafts itself. Those three sit under `playlist/`. That user must be able to read `playlist/` and write `playlist/`, `output/playlist/` and `data/`. `deploy/enews.service` `ReadWritePaths` lists `playlist/`, which covers `ready/`, `originals/` and `drafts/`. If `PLAYLIST_DIR` is somewhere else, add that path too or the unit fails with `status=226/NAMESPACE`.
 
 `npm run frame -- status` gains three lines under the local half: playlist on or off, the photo slot's next wake, and the last photo id. It still must not print the pull token.
 

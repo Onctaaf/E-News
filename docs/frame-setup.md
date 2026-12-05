@@ -410,21 +410,29 @@ for about a year, so later visits open the pool directly. The cookie is not
 marked Secure, because the page is plain HTTP on the home network.
 
 The page shows the prepared photos. Add several at a time with the phone's own
-photo picker (JPEG, PNG or HEIC, up to 30 MB each). A file that is not a photo is
-refused in Dutch; the other files in the same pick still go in. Remove a photo
-with the button on its tile. The line at the top names the photo the next 11:00
-slot will use, and each tile names the last day that photo was shown. An empty
-pool says the newspaper stays up all day.
+photo picker (JPEG, PNG or HEIC, up to 30 MB each). Each photo opens in a frame
+the shape of the panel: drag it left or right, or zoom in, then save. Open a
+photo already in the list to move that crop again. Top and bottom stay centred.
+A file that is not a photo is refused in Dutch; the other files in the same pick
+still go in. Remove a photo with the button on its tile; it asks once more
+before it deletes. The line at the top names the photo the next 11:00 slot will
+use, and each tile names the last day that photo was shown. An empty pool says
+the newspaper stays up all day.
 
-Photos are prepared when they are added: 2160×3060, cover crop, baseline JPEG.
-The 11:00 wake only copies a file that is already that size. Dithering stays off;
-the panel dithers the JPEG itself. `PLAYLIST_DITHER` accepts only `off`.
+Photos are prepared when they are saved: 2160×3060, cover crop, baseline JPEG.
+The original file is kept next to it so the crop can be changed later. The 11:00
+wake only copies the prepared file. Changing the crop does not change a photo
+the frame was already given today; it uses the new crop the next time that photo
+is chosen. Dithering stays off; the panel dithers the JPEG itself.
+`PLAYLIST_DITHER` accepts only `off`.
 
-The page runs as the `enews` user and writes `playlist/ready/` itself. That user
-must be able to read `playlist/` and write `playlist/ready/`, `output/playlist/`
-and `data/`. `deploy/enews.service` lists `playlist/` in `ReadWritePaths`. If
+The page runs as the `enews` user and writes under `playlist/` itself (`ready/`,
+`originals/` and `drafts/`). That user must be able to read `playlist/` and write
+`playlist/`, `output/playlist/` and `data/`. `deploy/enews.service` lists
+`playlist/` in `ReadWritePaths`, which covers those three directories. If
 `PLAYLIST_DIR` is somewhere else, add that path to the unit as well or the
-service fails with `status=226/NAMESPACE`.
+service fails with `status=226/NAMESPACE`. Unfinished uploads in `drafts/` are
+removed when they are saved, discarded, or after 12 hours.
 
 One real day, with the service left running, is still the check that this works
 on the frame. The morning log should offer the edition and name today's 11:00 in

@@ -1,11 +1,11 @@
 import fs from 'fs';
-import { AppConfig, FrameServerSettings } from '@src/config';
+import { AppConfig, FrameServerSettings, resolvePlaylistUi } from '@src/config';
 import { strings } from '@src/resources/strings';
 import { Bloomin8Client } from '@services/Bloomin8Client';
 import { Bloomin8UploadPublisher } from '@services/DisplayPublisher';
 import { editionDate } from '@services/EditionState';
 import { EditionStore } from '@services/EditionStore';
-import { FramePullService, FrameStateStore } from '@services/FramePullService';
+import { EARLY_WAKE_WINDOW_MS, FramePullService, FrameStateStore, PlaylistSource } from '@services/FramePullService';
 import { DISPLAY_HEIGHT, DISPLAY_WIDTH } from '@services/ImageService';
 import { tokenMatches } from '@utils/Token';
 import { toIsoSeconds } from '@utils/ZonedTime';
@@ -66,12 +66,11 @@ export interface FrameCommandDeps {
     settingsError?: string;
     editions: EditionStore;
     state: FrameStateStore;
+    /** Set when the photo slot is on. Status reads the last pick from it; arm does not. */
+    playlist?: PlaylistSource;
     print: (line: string) => void;
     now?: () => Date;
 }
-
-/** Lead time for `arm`: a slot closer than this goes to the next day. */
-const ARM_MIN_LEAD_MS = 2 * 60 * 1000;
 
 /**
  * The operator commands behind `npm run frame`. Each returns a process exit code.
@@ -94,6 +93,21 @@ export class FrameCommands {
             print(strings.cliStatusShown(state.shownEdition ?? null));
         } else {
             print(strings.cliStatusNoPull);
+        }
+        const playlistOn = Boolean(this.deps.config.playlistPullTime);
+        print(strings.cliStatusPlaylist(playlistOn));
+        if (playlistOn && settings) {
+            const playlist = this.service(settings).playlistStatus(now);
+            print(strings.cliStatusPhotoWake(playlist.nextWake ? toIsoSeconds(playlist.nextWake) : null));
+            print(strings.cliStatusLastPhoto(playlist.lastId));
+            try {
+                resolvePlaylistUi(this.deps.config, settings);
+            } catch (error) {
+                print(strings.cliStatusConfigProblem(messageOf(error)));
+            }
+        } else {
+            print(strings.cliStatusPhotoWake(null));
+            print(strings.cliStatusLastPhoto(null));
         }
         if (settings) {
             const problems = this.service(settings).problems(now);
@@ -166,7 +180,9 @@ export class FrameCommands {
         } else if (options.inMinutes !== undefined) {
             first = new Date(now.getTime() + options.inMinutes * 60 * 1000);
         } else {
-            first = this.service(settings).nextPullTime(now, ARM_MIN_LEAD_MS);
+            // A slot inside the early-wake window is already spoken for. At 08:00 that is
+            // today's photo; at 01:00 it is today's paper.
+            first = this.service(settings).nextPullTime(now, EARLY_WAKE_WINDOW_MS);
         }
         const cronTime = toIsoSeconds(first);
 
@@ -261,8 +277,10 @@ export class FrameCommands {
         return new FramePullService(this.deps.editions, this.deps.state, {
             timeZone: settings.timeZone,
             pullTime: settings.pullTime,
+            photoTime: settings.photoTime,
             publicUrl: settings.publicUrl,
             deviceId: settings.deviceId,
+            playlist: this.deps.playlist,
         });
     }
 

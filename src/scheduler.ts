@@ -1,9 +1,11 @@
 require('module-alias/register');
-import { createEditionPipeline, createFramePullService } from './createEditionPipeline';
+import http from 'http';
+import { createEditionPipeline, createFramePullService, createPlaylistLibrary } from './createEditionPipeline';
 import { startFrameServer } from './frameServer';
+import { startPlaylistServer } from './playlistServer';
 import { Scheduler } from '@utils/Scheduler';
 import { EditionRunner } from '@services/EditionRunner';
-import { loadConfig, resolveFrameServerSettings } from '@src/config';
+import { loadConfig, resolveFrameServerSettings, resolvePlaylistUi } from '@src/config';
 import { strings } from '@src/resources/strings';
 
 const WATCH_INTERVAL_MS = 15 * 60 * 1000;
@@ -17,8 +19,19 @@ async function main(): Promise<void> {
     }
 
     const pipeline = createEditionPipeline(config);
-    const frame = createFramePullService(config, settings);
+    const playlistUi = resolvePlaylistUi(config, settings);
+    const playlist = playlistUi ? createPlaylistLibrary(config) : undefined;
+    const frame = createFramePullService(config, settings, playlist);
     const server = await startFrameServer(frame, settings);
+    let playlistServer: http.Server | undefined;
+    if (playlistUi && playlist) {
+        try {
+            playlistServer = await startPlaylistServer(playlist, playlistUi);
+        } catch (error) {
+            await new Promise(resolve => server.close(resolve));
+            throw error;
+        }
+    }
 
     const runner = new EditionRunner(() => pipeline.run());
     Scheduler.scheduleDailyTask(() => {
@@ -54,7 +67,14 @@ async function main(): Promise<void> {
     const shutdown = (): void => {
         clearInterval(watchTimer);
         runner.stop();
-        server.close(() => process.exit(0));
+        const exit = (): void => {
+            process.exit(0);
+        };
+        if (playlistServer) {
+            playlistServer.close(() => server.close(exit));
+        } else {
+            server.close(exit);
+        }
         setTimeout(() => process.exit(0), 5000).unref();
     };
     process.once('SIGTERM', shutdown);

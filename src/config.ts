@@ -36,11 +36,29 @@ export interface AppConfig {
     framePublicUrl?: string;
     /** Daily pull time, `HH:MM` in `editionTz`. */
     framePullTime: string;
+    /**
+     * Afternoon photo, `HH:MM` in `editionTz`. Unset when the feature is off:
+     * the frame then sleeps from the paper slot until the next morning.
+     */
+    playlistPullTime?: string;
+    /** Source pool. Prepared files live in `ready/` underneath. */
+    playlistDir: string;
+    /** Dated JPEGs the frame downloads. Not the edition store. */
+    playlistPublishDir: string;
+    playlistUiPort: number;
+    /** Passphrase for the phone page. Not the pull token. */
+    playlistUiToken?: string;
+    /** Only `off` is implemented: the panel dithers the JPEG itself. */
+    playlistDither: string;
     port: number;
     feeds: FeedConfig[];
 }
 
 export const MIN_PULL_TOKEN_LENGTH = 32;
+/** A passphrase a person can type on a phone. The pull token is a separate secret. */
+export const MIN_PLAYLIST_TOKEN_LENGTH = 8;
+/** One phone photo, with room to spare. */
+export const PLAYLIST_UPLOAD_LIMIT = 30 * 1024 * 1024;
 
 function optional(value: string | undefined): string | undefined {
     const trimmed = value?.trim();
@@ -82,6 +100,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
         frameServerPort: Number(env.FRAME_SERVER_PORT || 8080),
         framePublicUrl: optional(env.FRAME_PUBLIC_URL),
         framePullTime: optional(env.FRAME_PULL_TIME) ?? '07:30',
+        // Unset means the documented default. A blank value is the off switch.
+        playlistPullTime: 'PLAYLIST_PULL_TIME' in env ? optional(env.PLAYLIST_PULL_TIME) : '11:00',
+        playlistDir: env.PLAYLIST_DIR
+            ? path.resolve(root, env.PLAYLIST_DIR)
+            : path.join(root, 'playlist'),
+        playlistPublishDir: path.join(path.dirname(outputPath), 'playlist'),
+        playlistUiPort: Number(env.PLAYLIST_UI_PORT || 8091),
+        playlistUiToken: optional(env.PLAYLIST_UI_TOKEN),
+        playlistDither: optional(env.PLAYLIST_DITHER) ?? 'off',
         port: Number(env.PORT || 3000),
         feeds: [
             { url: 'https://feeds.nos.nl/nosnieuwspolitiek', category: 'Politiek' },
@@ -99,6 +126,8 @@ export interface FrameServerSettings {
     /** Base URL handed to the frame, without a trailing slash. */
     publicUrl: string;
     pullTime: string;
+    /** Set when the afternoon photo slot is on. */
+    photoTime?: string;
     timeZone: string;
     deviceId?: string;
     /** The frame's address when `BLOOMIN8_HOST` is an IP literal. Other sources are refused. */
@@ -129,6 +158,12 @@ export function resolveFrameServerSettings(config: AppConfig): FrameServerSettin
     if (!parseClockTime(config.framePullTime)) {
         throw new Error(strings.framePullTimeInvalid(config.framePullTime));
     }
+    if (config.playlistPullTime && !parseClockTime(config.playlistPullTime)) {
+        throw new Error(strings.playlistPullTimeInvalid(config.playlistPullTime));
+    }
+    if (config.playlistPullTime === config.framePullTime) {
+        throw new Error(strings.playlistPullTimeSame);
+    }
 
     const bindHost = net.isIP(bind) === 6 ? `[${bind}]` : bind;
     const publicUrl = normalizeBaseUrl(config.framePublicUrl ?? `http://${bindHost}:${port}`);
@@ -147,8 +182,45 @@ export function resolveFrameServerSettings(config: AppConfig): FrameServerSettin
         port,
         publicUrl,
         pullTime: config.framePullTime,
+        photoTime: config.playlistPullTime,
         timeZone: config.editionTz,
         deviceId: config.bloomin8DeviceId,
         allowedSourceIp,
     };
+}
+
+export interface PlaylistUiSettings {
+    token: string;
+    bind: string;
+    port: number;
+    /** `HH:MM` in the edition time zone, shown on the page. */
+    photoTime: string;
+}
+
+/**
+ * The phone page, or null when the photo slot is off. A half-configured page
+ * must not start: without a passphrase anyone on the LAN could change the pool.
+ */
+export function resolvePlaylistUi(config: AppConfig, frame: FrameServerSettings): PlaylistUiSettings | null {
+    if (!frame.photoTime) {
+        return null;
+    }
+    if (config.playlistDither !== 'off') {
+        throw new Error(strings.playlistDitherUnsupported(config.playlistDither));
+    }
+    const token = config.playlistUiToken;
+    if (!token || token.length < MIN_PLAYLIST_TOKEN_LENGTH) {
+        throw new Error(strings.playlistTokenInvalid(MIN_PLAYLIST_TOKEN_LENGTH));
+    }
+    if (token === frame.token) {
+        throw new Error(strings.playlistTokenReused);
+    }
+    const port = config.playlistUiPort;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error(strings.playlistPortInvalid);
+    }
+    if (port === frame.port) {
+        throw new Error(strings.playlistPortClash);
+    }
+    return { token, bind: frame.bind, port, photoTime: frame.photoTime };
 }

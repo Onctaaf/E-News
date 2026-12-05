@@ -1,3 +1,6 @@
+/** Which wake the frame was answering. A one-off rehearsal is recorded as `paper`. */
+export type FrameSlot = 'paper' | 'photo';
+
 /** What the pull server remembers about the frame. Stored in `data/frame-state.json`. */
 export interface FrameState {
     /** The most recent accepted `/eink_pull`. */
@@ -10,12 +13,15 @@ export interface FrameState {
         edition: string | null;
         /** The wake time the frame was given in that reply. */
         nextCronTime: string;
+        /** The slot this pull was for. Missing on files written before the photo slot existed. */
+        slot?: FrameSlot;
     };
-    /** The edition most recently handed out in a SHOW reply. */
+    /** The image most recently handed out in a SHOW reply. */
     offered?: {
         name: string;
         pullId: string;
         at: string;
+        slot?: FrameSlot;
     };
     /** The last complete image download. */
     downloaded?: {

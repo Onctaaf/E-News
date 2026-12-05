@@ -52,16 +52,22 @@ describe('FrameCommands', () => {
         timeZone: 'Europe/Amsterdam',
     };
 
-    const commands = (overrides: { client?: boolean; settings?: boolean } = {}): FrameCommands =>
+    const commands = (overrides: { client?: boolean; settings?: boolean; now?: Date; photoTime?: string } = {}): FrameCommands =>
         new FrameCommands({
             config,
             client: overrides.client === false ? undefined : client as unknown as Bloomin8Client,
-            settings: overrides.settings === false ? undefined : settings,
+            settings: overrides.settings === false ? undefined : { ...settings, photoTime: overrides.photoTime },
             settingsError: overrides.settings === false ? 'token ontbreekt' : undefined,
             editions,
             state,
+            playlist: overrides.photoTime ? {
+                offer: () => null,
+                published: () => null,
+                isEmpty: () => false,
+                lastId: () => 'abcd1234abcd1234',
+            } : undefined,
             print: line => lines.push(line),
-            now: () => NOW,
+            now: () => overrides.now ?? NOW,
         });
     const output = (): string => lines.join('\n');
 
@@ -97,6 +103,11 @@ describe('FrameCommands', () => {
             bloomin8ShowNow: true,
             frameServerPort: 8080,
             framePullTime: '06:00',
+            playlistPullTime: undefined,
+            playlistDir: path.join(root, 'playlist'),
+            playlistPublishDir: path.join(root, 'published'),
+            playlistUiPort: 8091,
+            playlistDither: 'off',
             port: 3000,
             feeds: [],
         };
@@ -149,6 +160,23 @@ describe('FrameCommands', () => {
 
             expect(await commands().arm()).toBe(1);
             expect(output()).toContain('scherm slaapt');
+        });
+
+        it('arms the photo slot when that is the next one still 45 minutes away', async () => {
+            config.playlistPullTime = '11:00';
+            config.playlistUiToken = 'zomerzin';
+
+            const code = await commands({
+                photoTime: '11:00',
+                now: new Date('2026-12-04T07:00:00Z'),
+            }).arm();
+
+            expect(code).toBe(0);
+            expect(client.configurePull).toHaveBeenCalledWith(expect.objectContaining({
+                cronTime: '2026-12-04T10:00:00Z',
+            }));
+            expect(output()).not.toContain('zomerzin');
+            expect(output()).not.toContain(TOKEN);
         });
 
         it('fails without a frame address or complete server settings', async () => {
@@ -225,6 +253,9 @@ describe('FrameCommands', () => {
             expect(text).toContain('2026-12-04T05:00:00Z');
             expect(text).not.toContain(TOKEN);
             expect(text).not.toContain('WIJKT AF');
+            expect(text).toContain('fotolijst: uit');
+            expect(text).toContain('foto-slot: uit');
+            expect(text).toContain('laatste foto: geen');
         });
 
         it('flags a frame that points somewhere else or has another token', async () => {
@@ -258,6 +289,20 @@ describe('FrameCommands', () => {
             expect(code).toBe(0);
             expect(output()).toContain('scherm slaapt');
             expect(client.pullSettings).not.toHaveBeenCalled();
+        });
+
+        it('prints the photo slot and the last photo without the passphrase', async () => {
+            config.playlistPullTime = '11:00';
+            config.playlistUiToken = 'zomerzin';
+
+            await commands({ photoTime: '11:00' }).status();
+
+            const text = output();
+            expect(text).toContain('fotolijst: aan');
+            expect(text).toContain('foto-slot: 2026-12-04T10:00:00Z');
+            expect(text).toContain('laatste foto: abcd1234abcd1234');
+            expect(text).not.toContain('zomerzin');
+            expect(text).not.toContain(TOKEN);
         });
 
         it('still shows the frame when the server settings are incomplete', async () => {

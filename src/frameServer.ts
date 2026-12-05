@@ -26,7 +26,8 @@ function queryValue(value: unknown): string | undefined {
  * - `GET /eink_signal` the frame reports whether it painted the image
  *
  * The frame sends its token only to the two control routes, so the image route is
- * guarded by source address and by serving nothing but the current edition.
+ * guarded by source address and by serving nothing but the current edition
+ * or the playlist file last offered.
  */
 export function createFrameApp(service: FramePullService, options: FrameAppOptions): express.Express {
     const app = express();
@@ -80,7 +81,12 @@ export function createFrameApp(service: FramePullService, options: FrameAppOptio
         const battery = batteryRaw !== undefined && /^\d{1,3}$/.test(batteryRaw) ? Number(batteryRaw) : null;
         const now = clock();
         try {
-            send(res, service.handlePull({ deviceId, pullId: queryValue(req.query.pull_id), battery }, now));
+            send(res, service.handlePull({
+                deviceId,
+                pullId: queryValue(req.query.pull_id),
+                cronTime: queryValue(req.query.cron_time),
+                battery,
+            }, now));
         } catch (error) {
             // Whatever went wrong here, the frame must leave with a wake time.
             const message = error instanceof Error ? error.message : String(error);
@@ -104,19 +110,19 @@ export function createFrameApp(service: FramePullService, options: FrameAppOptio
     });
 
     app.get('/frame/:name', requireFrameAddress, (req, res) => {
-        const edition = service.servable(req.params.name);
-        if (!edition) {
+        const image = service.servable(req.params.name);
+        if (!image) {
             refuse(res, 404, strings.frameReplyNotFound);
             return;
         }
-        fs.readFile(edition.path, (error, bytes) => {
+        fs.readFile(image.path, (error, bytes) => {
             if (error) {
-                console.error(strings.frameImageUnreadable(edition.name, error.message));
+                console.error(strings.frameImageUnreadable(image.name, error.message));
                 refuse(res, 404, strings.frameReplyNotFound);
                 return;
             }
             if (req.method === 'GET') {
-                res.once('finish', () => service.recordDownload(edition.name, clock()));
+                res.once('finish', () => service.recordDownload(image.name, clock()));
             }
             // One buffer with an exact Content-Length: no chunked encoding, no compression.
             res.status(200)

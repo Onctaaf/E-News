@@ -7,6 +7,7 @@ import { createFrameApp } from '@src/frameServer';
 import { EditionStore } from '@services/EditionStore';
 import { EditionState } from '@services/EditionState';
 import { FramePullService } from '@services/FramePullService';
+import { PlaylistLibrary } from '@services/PlaylistLibrary';
 
 const TOKEN = 'a'.repeat(64);
 const NOW = new Date('2026-12-04T05:00:00Z');
@@ -170,5 +171,44 @@ describe('frame server', () => {
             message: expect.any(String),
             data: { next_cron_time: '2026-12-05T05:00:00Z' },
         });
+    });
+
+    it('returns the offered playlist file and 404 for a neighbour name', async () => {
+        const library = new PlaylistLibrary({
+            poolDir: path.join(root, 'pool'),
+            publishDir: path.join(root, 'published'),
+            stateFile: path.join(root, 'playlist-state.json'),
+            dither: 'off',
+        });
+        library.addPrepared(Buffer.from('photo-bytes'), 'vakantie.jpg');
+        service = new FramePullService(editions, state, {
+            timeZone: 'Europe/Amsterdam',
+            pullTime: '07:30',
+            photoTime: '11:00',
+            publicUrl: 'http://192.168.1.20:8080',
+            playlist: library,
+        });
+        const app = createFrameApp(service, {
+            token: TOKEN,
+            allowedSourceIp: '127.0.0.1',
+            now: () => new Date('2026-12-04T10:00:00Z'),
+        });
+        server = app.listen(0, '127.0.0.1');
+        await new Promise(resolve => server.once('listening', resolve));
+        base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+        const pull = await get('/eink_pull?device_id=B8-01&pull_id=p1&cron_time=2026-12-04T10:00:00Z');
+        const body = await pull.json() as { data: { image_url: string } };
+        const name = body.data.image_url.split('/').pop();
+
+        const image = await get(`/frame/${name}`, null);
+        expect(image.status).toBe(200);
+        expect(image.headers.get('content-type')).toBe('image/jpeg');
+        expect(image.headers.get('cache-control')).toBe('no-store');
+        expect(image.headers.get('content-length')).toBe(String('photo-bytes'.length));
+        expect(image.headers.get('transfer-encoding')).toBeNull();
+        expect(await image.text()).toBe('photo-bytes');
+        expect((await get('/frame/playlist-2026-12-04-2.jpg', null)).status).toBe(404);
+        expect(state.readFrameState().shownEdition).toBe('playlist-2026-12-04.jpg');
     });
 });
